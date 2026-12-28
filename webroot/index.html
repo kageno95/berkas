@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="id">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="plugin-id" content="cheos_drone_horizontal">
+    <title>Cheos Drone — 2.0</title>
+    <link rel="stylesheet" href="style.css">
+    <script type="module" src="main.js"></script>
+</head>
+<body>
+    <main>
+        <header class="hero">
+            <div class="hero-img">
+                <img src="banner.png" alt="Cheos Drone Banner">
+                <div class="hero-overlay">
+                    <span class="badge">CHEOS PROJECT</span>
+                    <span class="ver">v2.0</span>
+                </div>
+            </div>
+            <div class="hero-text">
+                <h1>Drone Horizontal</h1>
+                <p class="version">Versi 2.0 · MLBB Patch</p>
+            </div>
+        </header>
+
+        <div id="selector" class="panel">
+            <div class="panel-head">
+                <span class="dot"></span>
+                <legend>Varian Drone</legend>
+            </div>
+            <fieldset disabled>
+                <div class="variants">
+                    <label>
+                        <input type="radio" name="variant" value="1">
+                        <span><b>Drone 1</b><em>Horizon X1</em></span>
+                    </label>
+                    <label>
+                        <input type="radio" name="variant" value="2">
+                        <span><b>Drone 2</b><em>Horizon X2</em></span>
+                    </label>
+                    <label>
+                        <input type="radio" name="variant" value="3">
+                        <span><b>Drone 3</b><em>Horizon X3</em></span>
+                    </label>
+                    <label>
+                        <input type="radio" name="variant" value="4">
+                        <span><b>Drone 4</b><em>Horizon X4</em></span>
+                    </label>
+                    <label>
+                        <input type="radio" name="variant" value="5">
+                        <span><b>Drone 5</b><em>Horizon X5</em></span>
+                    </label>
+                </div>
+            </fieldset>
+            <p id="saved" class="saved">Mengecek status plugin…</p>
+            <p id="status" role="status"></p>
+        </div>
+
+        <div class="game-panel">
+            <button id="launchGame" class="btn-game" type="button">
+                <span class="btn-icon">▶</span>
+                <span class="btn-text">START GAME</span>
+                <span class="btn-sub">Mobile Legends</span>
+            </button>
+        </div>
+
+        <div class="utility-bar">
+            <button id="clearCache" class="btn-utility btn-cache" type="button">
+                <span class="util-icon">🗑</span>
+                <span class="util-label">HAPUS CACHE</span>
+            </button>
+            <button id="toggleNotif" class="btn-utility btn-notif" type="button">
+                <span class="util-icon">🔔</span>
+                <span class="util-label">NOTIF ON</span>
+            </button>
+        </div>
+
+        <div class="footer-note">
+            <p id="expiry" class="notice" role="status"></p>
+        </div>
+    </main>
+</body>
+</html>
