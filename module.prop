@@ -1,0 +1,9 @@
+id=cheos_drone_horizontal
+name=Drone Horizontal
+version=v2.0
+versionCode=2000
+author=Cheos969
+description=Drone Horizontal Mini Patch untuk Mobile Legends
+banner=Cheos.png
+axeronPlugin=30000
+webui=true
