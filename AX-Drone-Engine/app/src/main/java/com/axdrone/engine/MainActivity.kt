@@ -84,13 +84,13 @@ private fun AXDroneApp() {
                                 Surface(onClick = { zoom = value },
                                     color = if (active) Accent else Color(0xFF202B3A),
                                     shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)) {
-                                    Text("\${value}x", color = if (active) Color.Black else Color.White,
+                                    Text("${value}x", color = if (active) Color.Black else Color.White,
                                         fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 12.dp),
                                         textAlign = TextAlign.Center)
                                 }
                             }
                         }
-                        InfoLine("Selected profile", "\${zoom}x • Horizontal")
+                        InfoLine("Selected profile", "${zoom}x • Horizontal")
                         Text("Preset ini hanya preferensi UI dan belum mengubah kamera atau file game.",
                             color = Muted, fontSize = 11.sp)
                     }
