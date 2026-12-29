@@ -14,14 +14,78 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
 
 private val Bg = Color(0xFF090D14)
 private val Panel = Color(0xFF141C28)
 private val Accent = Color(0xFF58D6C5)
 private val Muted = Color(0xFF91A0B4)
+
+data class DroneStatus(
+    val mode: String = "OFF",
+    val previous: String = "",
+    val active: String = "",
+    val expiry: String = "",
+    val packageCount: String = "0",
+    val packages: String = ""
+) {
+    companion object {
+        fun parse(raw: String): DroneStatus {
+            val lines = raw.replace("\r", "").split("\n")
+            return DroneStatus(
+                mode = lines.getOrNull(0).orEmpty().ifBlank { "OFF" },
+                previous = lines.getOrNull(1).orEmpty(),
+                active = lines.getOrNull(2).orEmpty(),
+                expiry = lines.getOrNull(3).orEmpty(),
+                packageCount = lines.getOrNull(4).orEmpty().ifBlank { "0" },
+                packages = lines.getOrNull(5).orEmpty()
+            )
+        }
+    }
+}
+
+private object AxManagerBridge {
+    private const val SCRIPT = "/data/user_de/0/com.android.shell/axeron/plugins/cheos_drone_horizontal/patch.sh"
+
+    fun run(action: String, selection: Int? = null): String {
+        val args = when (action) {
+            "status" -> "status"
+            "off" -> "off"
+            "select" -> {
+                require(selection in 1..5) { "Pilihan POV tidak valid." }
+                "select $selection"
+            }
+            else -> error("Perintah tidak dikenal.")
+        }
+        val command = """
+            P='$SCRIPT'
+            if [ ! -f "$P" ]; then
+              echo "Plugin Drone tidak ditemukan di AxManager: $P" >&2
+              exit 20
+            fi
+            exec sh "$P" $args
+        """.trimIndent()
+        val process = try {
+            ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+        } catch (e: Exception) {
+            throw IllegalStateException("Perintah root (su) tidak tersedia. Pastikan perangkat memakai KernelSU/Magisk.", e)
+        }
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        if (!process.waitFor(100, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            throw IllegalStateException("Waktu proses habis.")
+        }
+        if (process.exitValue() != 0) {
+            throw IllegalStateException(output.ifBlank { "Perintah AxManager gagal (" + process.exitValue() + ")." })
+        }
+        return output.trim()
+    }
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -32,8 +96,70 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AXDroneApp() {
-    var zoom by remember { mutableFloatStateOf(2f) }
-    var status by remember { mutableStateOf("Belum ada modul visual yang dipasang") }
+    val scope = rememberCoroutineScope()
+    var drone by remember { mutableStateOf<DroneStatus?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("Hubungkan ke AxManager untuk membaca status POV.") }
+    var error by remember { mutableStateOf(false) }
+    var confirmOff by remember { mutableStateOf(false) }
+
+    suspend fun refreshStatus() {
+        val raw = withContext(Dispatchers.IO) { AxManagerBridge.run("status") }
+        drone = DroneStatus.parse(raw)
+    }
+
+    fun execute(action: String, selection: Int? = null) {
+        if (busy) return
+        scope.launch {
+            busy = true
+            error = false
+            message = when (action) {
+                "select" -> "Memasang profil POV " + selection + "…"
+                "off" -> "Menonaktifkan profil POV…"
+                else -> "Memeriksa AxManager…"
+            }
+            try {
+                val output = withContext(Dispatchers.IO) { AxManagerBridge.run(action, selection) }
+                refreshStatus()
+                message = output.ifBlank { "Perintah berhasil dijalankan." }
+            } catch (e: Exception) {
+                error = true
+                message = e.message ?: "Gagal menjalankan perintah."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        try {
+            refreshStatus()
+            message = "Terhubung ke plugin AxManager."
+        } catch (e: Exception) {
+            error = true
+            message = e.message ?: "AxManager belum terhubung."
+        }
+    }
+
+    if (confirmOff) {
+        AlertDialog(
+            onDismissRequest = { confirmOff = false },
+            title = { Text("Matikan POV?") },
+            text = { Text("Profil mini_patch akan dihapus dari folder data MLBB yang terdeteksi.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmOff = false
+                    execute("off")
+                }) { Text("MATIKAN", color = Color(0xFFFF7777)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmOff = false }) { Text("BATAL") }
+            },
+            containerColor = Panel,
+            titleContentColor = Color.White,
+            textContentColor = Muted
+        )
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(
         background = Bg, surface = Panel, primary = Accent,
@@ -41,12 +167,12 @@ private fun AXDroneApp() {
     )) {
         Scaffold(containerColor = Bg, bottomBar = {
             NavigationBar(containerColor = Panel) {
-                listOf("Home" to Icons.Default.Dashboard, "Profiles" to Icons.Default.Tune,
-                    "Tools" to Icons.Default.Build, "Logs" to Icons.Default.ReceiptLong).forEach {
-                    NavigationBarItem(selected = it.first == "Home", onClick = {},
-                        icon = { Icon(it.second, contentDescription = it.first) },
-                        label = { Text(it.first, fontSize = 10.sp) })
-                }
+                NavigationBarItem(selected = true, onClick = {},
+                    icon = { Icon(Icons.Default.Dashboard, null) }, label = { Text("POV", fontSize = 10.sp) })
+                NavigationBarItem(selected = false, onClick = { execute("status") },
+                    icon = { Icon(Icons.Default.Refresh, null) }, label = { Text("Refresh", fontSize = 10.sp) })
+                NavigationBarItem(selected = false, onClick = { confirmOff = true },
+                    icon = { Icon(Icons.Default.PowerSettingsNew, null) }, label = { Text("OFF", fontSize = 10.sp) })
             }
         }) { padding ->
             LazyColumn(
@@ -58,71 +184,79 @@ private fun AXDroneApp() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("AX DRONE", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                            Text("ENGINE", fontSize = 30.sp, fontWeight = FontWeight.Black)
-                            Text("Standalone control center • v0.1.0", color = Muted, fontSize = 12.sp)
+                            Text("POV CONTROL", fontSize = 27.sp, fontWeight = FontWeight.Black)
+                            Text("Native app • AxManager bridge", color = Muted, fontSize = 12.sp)
                         }
-                        Surface(color = Color(0xFF18332F), shape = RoundedCornerShape(50)) {
-                            Text("SAFE MODE", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                        Surface(color = if (drone?.mode == "ON") Color(0xFF18332F) else Color(0xFF34252A),
+                            shape = RoundedCornerShape(50)) {
+                            Text(if (drone?.mode == "ON") "PLUGIN ON" else "PLUGIN OFF",
+                                color = if (drone?.mode == "ON") Accent else Color(0xFFFF9999),
+                                fontSize = 10.sp, fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
                         }
                     }
                 }
                 item {
-                    SectionCard("GAME COMPATIBILITY", "Pemeriksaan aplikasi target") {
-                        InfoLine("Package", "com.mobile.legends")
-                        InfoLine("Game detected", "Belum diperiksa")
-                        InfoLine("Build target", "2.2.38 (referensi modul)")
-                        Text("Versi game belum diverifikasi.", color = Muted, fontSize = 11.sp)
+                    SectionCard("STATUS PERANGKAT", "Koneksi root dan plugin AxManager") {
+                        InfoLine("Plugin", drone?.mode ?: "Belum terhubung")
+                        InfoLine("POV aktif", drone?.active?.takeIf { it.isNotBlank() }?.let { "Drone " + it } ?: "Belum dipasang")
+                        InfoLine("POV tersimpan", drone?.previous?.takeIf { it.isNotBlank() }?.let { "Drone " + it } ?: "-")
+                        InfoLine("Masa aktif", drone?.expiry?.ifBlank { "-" } ?: "-")
+                        InfoLine("Folder MLBB", drone?.packageCount ?: "-")
+                        if (!drone?.packages.isNullOrBlank()) Text(drone?.packages.orEmpty(), color = Muted, fontSize = 11.sp)
+                        OutlinedButton(onClick = { execute("status") }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.Refresh, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("PERBARUI STATUS")
+                        }
                     }
                 }
                 item {
-                    SectionCard("DRONE PROFILE", "Kontrol profil visual lokal") {
-                        Text("Zoom preset", color = Muted, fontSize = 12.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            listOf(1.5f, 2f, 3f, 4f, 5f).forEach { value ->
-                                val active = zoom == value
-                                Surface(onClick = { zoom = value },
-                                    color = if (active) Accent else Color(0xFF202B3A),
-                                    shape = RoundedCornerShape(10.dp), modifier = Modifier.weight(1f)) {
-                                    Text("${value}x", color = if (active) Color.Black else Color.White,
-                                        fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 12.dp),
-                                        textAlign = TextAlign.Center)
+                    SectionCard("PILIH PROFIL POV", "Pilih salah satu varian Drone Horizontal") {
+                        (1..5).chunked(2).forEach { pair ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                pair.forEach { number ->
+                                    val selected = drone?.active == number.toString()
+                                    Button(
+                                        onClick = { execute("select", number) },
+                                        enabled = !busy && drone?.mode == "ON",
+                                        modifier = Modifier.weight(1f).height(58.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (selected) Accent else Color(0xFF202B3A),
+                                            contentColor = if (selected) Color.Black else Color.White,
+                                            disabledContainerColor = Color(0xFF18212D),
+                                            disabledContentColor = Muted
+                                        )
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text("POV " + number, fontWeight = FontWeight.Bold)
+                                            Text(if (selected) "AKTIF" else "DRONE " + number, fontSize = 9.sp)
+                                        }
+                                    }
                                 }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
-                        InfoLine("Selected profile", "${zoom}x • Horizontal")
-                        Text("Preset ini hanya preferensi UI dan belum mengubah kamera atau file game.",
-                            color = Muted, fontSize = 11.sp)
+                        Text(
+                            if (drone?.mode == "ON") "Memilih profil akan mengunduh paket, memverifikasi SHA-256, lalu memasangnya melalui plugin."
+                            else "Aktifkan plugin Drone Horizontal menjadi ON di AxManager terlebih dahulu.",
+                            color = Muted, fontSize = 11.sp
+                        )
                     }
                 }
                 item {
-                    SectionCard("MODULE MANAGER", "Import dan validasi paket") {
-                        InfoLine("Module source", "Belum dipilih")
-                        InfoLine("Integrity", "Belum diperiksa")
-                        Button(onClick = { status = "Import ZIP belum diaktifkan pada build awal." },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)) {
-                            Icon(Icons.Default.FolderOpen, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("IMPORT MODULE ZIP")
-                        }
-                        Text(status, color = Muted, fontSize = 11.sp)
+                    SectionCard("LOG PROSES", "Respons terakhir dari AxManager") {
+                        if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Accent)
+                        Text(message, color = if (error) Color(0xFFFF8A8A) else Muted, fontSize = 12.sp)
+                        if (error) Text("Pastikan AxManager aktif, plugin Drone Horizontal terpasang, dan izin root diberikan.", color = Muted, fontSize = 11.sp)
                     }
                 }
                 item {
-                    SectionCard("BACKUP & RECOVERY", "Perlindungan sebelum perubahan") {
-                        InfoLine("Backup status", "Belum ada backup")
-                        InfoLine("Restore point", "Tidak tersedia")
-                        Text("Backup/restore belum diaktifkan.", color = Muted, fontSize = 11.sp)
-                    }
-                }
-                item {
-                    SectionCard("SAFETY", "Batas kemampuan versi awal") {
-                        Bullet("Tidak menjalankan skrip atau binary dari ZIP secara otomatis.")
-                        Bullet("Tidak melakukan bypass anti-cheat atau menyamarkan modifikasi.")
-                        Bullet("Memvalidasi isi arsip sebelum integrasi.")
-                        Bullet("Menyediakan log dan rollback untuk perubahan yang didukung.")
-                    }
+                    Text(
+                        "Aplikasi memanggil patch.sh milik plugin AxManager. Paket POV mengikuti hash SHA-256 yang ditetapkan modul sumber; tidak ada bypass anti-cheat.",
+                        color = Muted, fontSize = 10.sp
+                    )
                 }
             }
         }
@@ -146,13 +280,5 @@ private fun InfoLine(label: String, value: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, color = Muted, fontSize = 12.sp)
         Text(value, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun Bullet(text: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("•", color = Accent)
-        Text(text, color = Color.White, fontSize = 12.sp)
     }
 }
